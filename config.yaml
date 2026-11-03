@@ -18,7 +18,7 @@ detector:
   conf: 0.20          # person boxes: prefer precision; lower if misses people
   iou: 0.45
   imgsz: 640
-  device: cpu  # set to 0 for GPU
+  device: mps # set to 0 for GPU
 
 # Skeleton extraction (YOLO-pose on person CROPS only — Phase 3)
 pose:
@@ -52,6 +52,8 @@ auto_annotate:
 intent:
   fps: 5.0
   default_window_s: 2.0
+  # Train on motion that ends this many seconds before the event, not on the crossing itself.
+  train_horizon_s: 2.0
   eval_horizons_s: [3.0, 2.0, 1.0, 0.5]
   min_kp_conf: 0.08   # keep weak but usable keypoints on dark / clothed people
   epochs: 40

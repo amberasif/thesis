@@ -1,8 +1,10 @@
 # Crossing Intent Recognition — Progress Report
 
 **Dataset:** campus `detections/` frames (374 JPGs, ~640×360)  
-**Labels:** auto-proposed clips kept as-is (`labels.csv`, 53 clips)  
-**Latest run:** `python scripts/13_cv_2d_vs_3d.py` (3×5-fold group CV, mean ± std)
+**Labels:** manually reviewed (`labels.csv`, 53 clips: stay=39, cross=14). Do not re-run `01_auto_annotate.py`.  
+**Detector device:** `mps` (Apple M4 Pro)  
+**Latest run:** `python scripts/13_cv_2d_vs_3d.py --dedupe --loco`  
+**Primary table:** `intent/outputs/cv_2d_3d_independent/cv_results.md`
 
 ---
 
@@ -17,17 +19,21 @@ Predict whether a pedestrian **will cross** the road **2–3 seconds before** th
 | Step | Script | Output |
 |------|--------|--------|
 | Annotate | `01_auto_annotate.py` | `intent/annotations/labels.csv` |
+| **Review labels** | `01b_review_labels.py` | edited CSV; sheets in `intent/outputs/review/` |
 | **Detect humans** | `02_detect_persons.py` | bbox PNGs + JSON in `intent/detections/` |
 | **Skeleton on boxes only** | `03_extract_skeleton.py` | pose PNGs + `intent/sequences/*.npy` (2D) |
 | **2D→3D lift** | `03b_lift_3d.py` | Martinez-style residual MLP → `intent/sequences_3d/` |
 | Augment | `04_augment.py` | 4× keypoint augs per clip (train only) |
 | Dataset / features | `05` (`--pose 2d\|3d`)–`06` | `intent/dataset` / `dataset_3d` |
 | Train / compare NNs | `07*` + `11_compare_models.py` | 7 architectures |
-| **2D vs 3D CV** | `13_cv_2d_vs_3d.py` | mean±std → `outputs/cv_2d_3d/` |
+| **2D vs 3D CV** | `13_cv_2d_vs_3d.py` | early-window CV → `outputs/cv_2d_3d/` |
+| **Independent scenes** | `13_cv_2d_vs_3d.py --dedupe --loco` | one clip per overlap → `outputs/cv_2d_3d_independent/` |
 | Single-split ablation | `12_ablate_2d_vs_3d.py` | exploratory only |
 | Horizons / baselines / FPS | `08`–`10` | eval JSON |
 
 Skeleton is **never** applied to the full frame: a person box must exist first.
+
+Training and the 2 s test use the same cutoff. `intent.train_horizon_s` is **2.0**, so each example is the 2 s pose window that **ends 2 s before the event** (`keypoints_before_event` in `utils/intent_features.py`). Clips with fewer than two real frames before that cutoff are skipped. The window is not the last frames of the clip. Augmentation was not used in the current runs.
 
 ### Sample: image processing stages
 
@@ -44,17 +50,21 @@ Source folders for thesis figures:
 
 ---
 
-## 3. Dataset used in this run
+## 3. Dataset used in the current runs
 
 | Item | Value |
 |------|--------|
 | Raw frames | 374 |
-| Auto clips | **53** (stay=30, cross=23) |
-| Frames with person box | 416 / 426 (**97.7%** recall) |
-| Skeleton sequences | 53 originals → **265** after ×4 augment |
-| Train / val / test | 185 / 7 / 9 (augs only in train; split by source clip) |
-| Feature window (2D) | 2.0 s, T=10, **F=84** |
-| Feature window (3D) | 2.0 s, T=10, **F=122** (xyz + 3D cues + deltas) |
+| Reviewed clips | **53** (stay=39, cross=14) |
+| Frames with person box | 420 / 430 (**97.7%**) |
+| Clips with ≥2 real frames before the 2 s cutoff | **31** (stay=23, cross=8) |
+| After `--dedupe` (one clip per overlapping span) | **10** (stay=8, cross=2) |
+| Augmentation | not used |
+| Feature window | ends at event − 2.0 s; T=10; **F=84** (2D), **F=122** (3D) |
+
+The two crossings kept after dedupe are `auto_cross_048` and `auto_cross_054`. The other six crossings around frames 716–748 were extra views of that same moment. Stay scenes around frames 72–96, 220–248, 386–422, and 450–492 were collapsed the same way. A scene that contains a crossing keeps the crossing clip and drops the overlapping stays (`auto_stay_045`, `auto_stay_046` overlap `auto_cross_048`).
+
+Kept clips: `auto_stay_001`, `auto_stay_007`, `auto_stay_014`, `auto_stay_020`, `auto_cross_025` (reviewed as stay), `auto_stay_028`, `auto_stay_032`, `auto_cross_035` (reviewed as stay), `auto_cross_048` (cross), `auto_cross_054` (cross).
 
 ### 3.7 Pretrained ResNet18 on skeletal features
 
@@ -68,9 +78,39 @@ Feature class means:
 
 ---
 
-## 4. Results (latest)
+## 4. Current results — independent scenes (cite this)
 
-### 4.1 LSTM (primary model from pipeline)
+Command: `python scripts/13_cv_2d_vs_3d.py --dedupe --loco`  
+Protocol: leave-one-scene-out on the 10 clips above. Each clip is tested once. **Cite the pooled row**, not the mean of single-clip F1 (that mean is near 0 whenever a left-out stay clip has no positive class).  
+Source: `intent/outputs/cv_2d_3d_independent/cv_results.md`
+
+Always predicting stay scores **0.80 accuracy** and **0 F1** (8 stay / 2 cross).
+
+### 4.1 Pooled accuracy and F1
+
+| Model | Pose | Acc | F1 at 2 s | F1 at 3 s | Crossings at 2 s |
+|-------|------|-----|-----------|-----------|------------------|
+| **1D CNN** | **3D** | **1.00** | **1.00** | 0.67 | both found, 0 false alarms (tp=2, fp=0, fn=0, tn=8) |
+| LSTM | 3D | 0.90 | 0.80 | 0.67 | both found, 1 false alarm |
+| GRU | 3D | 0.90 | 0.80 | 0.67 | both found, 1 false alarm |
+| Dense | 3D | 0.80 | 0.50 | 0.50 | one found, one missed, one false alarm |
+| BiLSTM | 3D | 0.80 | 0.50 | 0.67 | one found, one missed, one false alarm |
+| Transformer | 3D | 0.70 | 0.00 | 0.67 | neither crossing found |
+| Pretrained ResNet | 3D | 0.60 | 0.00 | 0.50 | neither crossing found |
+| All seven | 2D | 0.60–0.80 | **0.00** | 0.00–0.67 | no 2D model found a crossing |
+
+### 4.2 How to read this
+
+1. **3D vs 2D.** Once duplicate views of the same moment are removed, lifted 3D is what separates crossing from stay at 2 s. Every 2D model has F1 0 at 2 s on these 10 scenes.
+2. **85% line.** The 3D 1D CNN is above 85% accuracy **on these 10 scenes**. That is two crossing events. It is the best current number, not a claim about new campus video.
+3. **3 s horizon.** Only 8 of the 10 clips have two real frames before the 3 s cutoff (`auto_cross_048` does not). Pooled F1 at 3 s for the best 3D models is **0.67** (the one scoreable crossing is found, with one false alarm).
+4. **Earlier 31-clip CV** (reviewed labels, early window, overlaps still present) is in `intent/outputs/cv_2d_3d/cv_results.md`. Best stable 2 s F1 there was GRU 2D **0.74 ± 0.17** (accuracy 0.88 ± 0.09). Seven of its eight crossings were one moment, so that table is **not** the primary result.
+
+## 4b. Prior results (auto labels; window included the crossing)
+
+These numbers are from the run **before** label review and **before** `train_horizon_s: 2.0`. Train accuracy near 98% with test accuracy 0.22 was overfitting on augmented auto-labels. Do not cite them as the current system. Figures 5.3–5.6 were generated from that run.
+
+### Archive 4.1 LSTM (this run only)
 
 | Metric | Value |
 |--------|--------|
@@ -173,18 +213,20 @@ Source: `intent/outputs/model_compare/comparison.md`
 
 ---
 
-## 6. 2D vs 3D — repeated group cross-validation (primary)
+## 6. 2D vs 3D — repeated group cross-validation (archive, auto labels)
 
-Defensible evaluation for **all seven models** × 2D/3D:
+The table below is the **auto-label** run, kept for the record. The file `intent/outputs/cv_2d_3d/cv_results.md` was later overwritten by the reviewed-label early-window CV (31 clips; see §4.2). Do not match these rows against that file. Figure 5.5 is from this archive.
+
+Archive protocol for **all seven models** × 2D/3D:
 
 - **Groups** = source clip IDs (53 clips); augmented copies never appear in the test fold  
 - **Protocol:** k=5, repeats=3 → **15 folds** per model × pose  
 - **Epochs/fold:** 25  
 - Models: LSTM, Dense, GRU, CNN1D, Transformer, BiLSTM, Pretrained ResNet18  
 - Lift: Martinez-style residual MLP (`intent/models/martinez_lifter.pt`)  
-- Command: `python scripts/13_cv_2d_vs_3d.py`  
-- Source: `intent/outputs/cv_2d_3d/cv_results.md` (+ `cv_results.json`)  
-- Figure: `python scripts/14_plot_cv_f1_2s.py` → `docs/figures/cv_f1_2s_2d_vs_3d.png`
+- Command that produced the table: `python scripts/13_cv_2d_vs_3d.py` (before label review)
+- The JSON/Markdown at `intent/outputs/cv_2d_3d/` is the **later** 31-clip run, not this table
+- Figure: `docs/figures/cv_f1_2s_2d_vs_3d.png` (archive)
 
 ![CV F1@2s 2D vs 3D](figures/cv_f1_2s_2d_vs_3d.png)
 
@@ -256,7 +298,7 @@ Folds from repeated CV are **not fully independent**; p-values are descriptive s
 
 PosRate@2s paired tests: only **GRU** clearly raises positive rate (Wilcoxon p≈0.002; CI excludes 0). For LSTM/CNN1D/others, PosRate CIs often include 0 or are marginal — the F1@2s gain is **not** explained by “always predict cross” alone; mean Prec@2s also rises for every model.
 
-### 6.5 Interpretation (CV — use this in the thesis)
+### 6.5 Interpretation (archive CV — do not use as the current thesis result)
 
 1. **F1@2s direction:** lifted 3D raises **mean** F1@2s for **all seven** models (+0.12 to +0.33). Best 3D F1@2s: **GRU 0.533 ± 0.182**; CNN1D 3D 0.501 ± 0.176; LSTM 3D 0.519 ± 0.185.
 2. **Paired tests:** Wilcoxon/bootstrap reach conventional α=0.05 for LSTM, GRU, BiLSTM, Pretrained ResNet (and Transformer on bootstrap). Dense and CNN1D stay non-significant / borderline. Given fold dependence, call these **supportive paired effects**, not independent confirmatory tests.
@@ -290,38 +332,35 @@ Single-split tables (§5 and this ablation) remain exploratory only.
 
 ## 7. Issues on this dataset (honest limitations)
 
-1. **Auto labels are noisy** — heuristic road-band / motion rules; many false “cross” clips. Manual review still pending for final claims.
-2. **Very small real sample** — 53 originals; single 9-clip tests swing; **use CV mean±std** (§6).
-3. **Class imbalance** — stay ≈ 57%; majority baseline Acc ≈ 56%.
-4. **Hard visual conditions** — dark campus frames, clothing, distance → pose jitter.
-5. **Inpainted overlays** — residual artifacts after removing burned-in YOLO drawings.
-6. **Short / overlapping tracks** — weak 2–3 s temporal context on some clips.
-7. **Augmentation amplifies label noise** — train Acc ~98%, test/horizon F1 still modest.
-8. **Monocular 3D lift** — CV shows mean F1@2s gain for 3D across all seven models; Acc often dips; depth from 640×360 stays noisy.
-9. **Repeated-fold dependence** — paired p-values treat folds as paired observations but repeats re-use clips; do not overclaim independence.
-10. **Realtime** — ~1.9 FPS on CPU vs 15 FPS target.
-11. **Hypothesis gap** — 2 s F1 stays ~0.4–0.5 under CV, far from 85%.
+1. **Two crossing events after dedupe.** The 3D 1D CNN score of 1.00 is leave-one-scene-out on 10 clips and 2 crossings. It can change when another crossing is added.
+2. **Short history.** 22 of 53 reviewed clips have fewer than two frames before the 2 s cutoff and are excluded. `auto_cross_048` itself has only two such frames, so the 3 s test cannot use it.
+3. **Class imbalance.** On the 10 scenes, stay is 8/10. Accuracy of 0.80 is the majority-class floor. Cite F1 with the confusion counts.
+4. **Manual labels still follow auto clip boundaries.** Review flipped many auto-cross clips to stay and a cluster around frames 716–748 to cross. Overlapping boxes in one span can be different people; `--dedupe` keeps one track per span.
+5. **Hard visual conditions** — dark campus frames, clothing, distance → pose jitter.
+6. **Inpainted overlays** — residual artifacts after removing burned-in YOLO drawings.
+7. **Monocular 3D lift** — Martinez MLP trained on synthetic poses. Depth from 640×360 is noisy, but on the deduped set it is the representation that finds the crossings.
+8. **Head yaw is a proxy** — nose offset from the shoulder midpoint, not measured yaw/pitch/roll.
+9. **Realtime** — the earlier FPS report was ~1.9 FPS on CPU. `detector.device` is now `mps`. Intent networks still train on CPU (`pick_device` selects CUDA, otherwise CPU). The 15 FPS target has not been re-measured on the M4.
+10. **Archive figures** — `docs/figures/horizon_acc_f1.png`, `cv_f1_2s_2d_vs_3d.png`, `lstm_train_curves.png`, and `ablation_2d_3d_f1.png` belong to §4b, not §4.
 
 ---
 
 ## 8. What works already
 
-- End-to-end proposal pipeline: detect → pose-on-box → **2D→3D lift** → augment → multi-model intent.
-- Person detection recall **97.7%** on clip frames.
-- Thesis-ready figures (bbox + skeleton strips).
-- Repeated group CV for **all seven** architectures × 2D/3D (mean ± std, prec/rec, paired tests).
-- Consistent 2 s signal: 3D raises mean F1@2s for every model; paired tests support several architectures.
+- End-to-end pipeline: detect → pose-on-box → **2D→3D lift** → early-window features → seven intent models.
+- Person detection recall **97.7%** (420/430 clip frames) on the M4 (`device: mps`).
+- Reviewed labels, with contact sheets in `intent/outputs/review/`.
+- Training matches the 2 s research question: the input ends 2 s before the event.
+- On non-overlapping scenes, **3D 1D CNN** pooled accuracy **1.00** and F1 **1.00** at 2 s; **2D F1 is 0** for every model. LSTM and GRU in 3D find both crossings at F1 0.80.
 
 ---
 
 ## 9. Next steps (recommended)
 
-1. Manually correct `labels.csv` (`01b_review_labels.py`); do **not** re-run `01` after edits.
-2. After label cleaning: re-run `python scripts/13_cv_2d_vs_3d.py` (and optionally `--loco`).
-3. Prefer fewer clean clips over 53 noisy ones.
-4. Cite **§6 CV** as primary evidence (architecture ranking and 2D/3D); keep §5 exploratory.
-5. Optional: VideoPose3D / MediaPipe world landmarks as alternate lift.
-6. Enable GPU for FPS; re-test 85%@2s only after clean labels.
+1. Cite **§4** (`cv_2d_3d_independent`) as the primary 2D vs 3D result. Keep §4b and the old figures labeled as the auto-label run.
+2. Add more **independent** crossings. Two events cannot support a stable 85% claim.
+3. Re-measure FPS with `detector.device: mps` (`scripts/10_realtime_benchmark.py`).
+4. Optional: a real head-pose estimator (eyes/ears) and a skeleton graph model, compared with the 3D 1D CNN under the same `--dedupe --loco` protocol.
 
 ---
 
@@ -336,12 +375,15 @@ Single-split tables (§5 and this ablation) remain exploratory only.
 | LSTM train curves | `docs/figures/lstm_train_curves.png` (`history_lstm.json`) |
 | Model comparison | `intent/outputs/model_compare/comparison.md` |
 | Seven-model F1@2s/3s (Fig. 5.4) | `docs/figures/model_compare_f1_2s_3s.png` |
-| **2D vs 3D CV (mean±std)** | `intent/outputs/cv_2d_3d/cv_results.md` |
-| CV JSON (all folds) | `intent/outputs/cv_2d_3d/cv_results.json` |
-| CV F1@2s by model/pose (Fig. 5.5) | `docs/figures/cv_f1_2s_2d_vs_3d.png` |
+| **Primary: independent scenes** | `intent/outputs/cv_2d_3d_independent/cv_results.md` |
+| Primary JSON | `intent/outputs/cv_2d_3d_independent/cv_results.json` |
+| Early-window CV, overlaps kept (not primary) | `intent/outputs/cv_2d_3d/cv_results.md` |
+| CV JSON (overlaps kept) | `intent/outputs/cv_2d_3d/cv_results.json` |
+| CV F1@2s plot (archive, Fig. 5.5) | `docs/figures/cv_f1_2s_2d_vs_3d.png` |
 | Single-split ablation (Fig. 5.6) | `docs/figures/ablation_2d_3d_f1.png` (`ablation_2d_3d/`) |
 | 3D sequences | `intent/sequences_3d/` |
 | Martinez lifter | `intent/models/martinez_lifter.pt` |
 | Baselines | `intent/outputs/baselines/baseline_metrics.json` |
 | FPS | `intent/outputs/realtime/fps_report.json` |
-| Labels | `intent/annotations/labels.csv` |
+| Labels (reviewed) | `intent/annotations/labels.csv` |
+| Review sheets | `intent/outputs/review/<clip>_review.jpg` |

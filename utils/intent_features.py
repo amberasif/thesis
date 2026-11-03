@@ -192,3 +192,34 @@ def temporal_deltas(feat: np.ndarray) -> np.ndarray:
 
 def window_length_frames(window_s: float, fps: float) -> int:
     return max(2, int(round(window_s * fps)))
+
+
+def keypoints_before_event(
+    kpts: np.ndarray,
+    frame_ids: list | None,
+    event_frame: int,
+    horizon_s: float,
+    window_s: float,
+    fps: float,
+) -> np.ndarray | None:
+    """
+    Keypoints whose frame id is at or before event_frame - horizon_s * fps.
+    Returns a fixed-length window ending at that cutoff, or None when fewer
+    than two real frames exist (no repeated pose is invented from nothing).
+    Short windows are left-padded by repeating the earliest real pose so the
+    network still sees a length-T tensor.
+    """
+    if not frame_ids:
+        return None
+    cutoff = float(event_frame) - float(horizon_s) * float(fps)
+    keep = [i for i, fid in enumerate(frame_ids) if fid is not None and float(fid) <= cutoff]
+    if len(keep) < 2:
+        return None
+    sub = np.asarray(kpts)[keep]
+    t_len = window_length_frames(window_s, fps)
+    if sub.shape[0] < t_len:
+        pad = np.repeat(sub[:1], t_len - sub.shape[0], axis=0)
+        sub = np.concatenate([pad, sub], axis=0)
+    else:
+        sub = sub[-t_len:]
+    return sub

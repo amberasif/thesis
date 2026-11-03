@@ -1,54 +1,54 @@
 clip_id,start_frame,event_frame,end_frame,label,notes
-auto_stay_001,10,30,30,0,auto:side_path dx=-91.9; frames=2-30
-auto_cross_003,24,30,30,1,auto:entered_road_band; frames=24-44
+auto_stay_001,1,30,30,0,manual:start; auto:side_path dx=-91.9; frames=2-30
+auto_cross_003,24,30,30,0,manual:flipped; auto:entered_road_band; frames=24-44
 auto_stay_007,72,92,92,0,auto:side_path dx=53.4; frames=68-92
 auto_stay_008,76,96,96,0,auto:side_path dx=-335.0; frames=72-96
-auto_cross_009,76,94,94,1,auto:in_road_motion path=179.9; frames=76-94
+auto_cross_009,76,94,94,0,manual:flipped; auto:in_road_motion path=179.9; frames=76-94
 auto_stay_010,76,96,96,0,auto:side_path dx=-179.1; frames=76-96
-auto_cross_011,82,92,92,1,auto:in_road_motion path=71.8; frames=82-92
+auto_cross_011,82,92,92,0,manual:flipped; auto:in_road_motion path=71.8; frames=82-92
 auto_stay_012,82,90,90,0,auto:side_path dx=-17.2; frames=82-90
-auto_cross_013,88,98,98,1,auto:lateral_cross dx=62.6; frames=88-98
+auto_cross_013,88,98,98,0,manual:flipped; auto:lateral_cross dx=62.6; frames=88-98
 auto_stay_014,134,154,154,0,auto:side_path dx=-251.7; frames=120-154
 auto_stay_015,136,146,146,0,auto:side_path dx=72.0; frames=136-146
 auto_stay_017,182,188,188,0,auto:side_path dx=166.1; frames=182-188
 auto_stay_019,206,214,214,0,auto:side_path dx=97.3; frames=206-214
 auto_stay_020,220,240,240,0,auto:side_path dx=177.4; frames=220-240
-auto_cross_021,222,236,236,1,auto:in_road_motion path=50.5; frames=222-236
+auto_cross_021,222,236,236,0,manual:flipped; auto:in_road_motion path=50.5; frames=222-236
 auto_stay_022,228,248,248,0,auto:side_path dx=206.2; frames=224-248
-auto_cross_023,232,236,236,1,auto:entered_road_band; frames=232-246
-auto_cross_024,252,258,258,1,auto:in_road_motion path=111.9; frames=252-258
-auto_cross_025,274,288,288,1,auto:entered_road_band; frames=274-288
+auto_cross_023,232,236,236,0,manual:flipped; auto:entered_road_band; frames=232-246
+auto_cross_024,252,258,258,0,manual:flipped; auto:in_road_motion path=111.9; frames=252-258
+auto_cross_025,274,288,288,0,manual:flipped; auto:entered_road_band; frames=274-288
 auto_stay_028,364,384,384,0,auto:side_path dx=43.1; frames=346-384
 auto_stay_029,366,374,374,0,auto:side_path dx=39.3; frames=366-374
 auto_stay_030,370,382,382,0,auto:side_path dx=-3.6; frames=370-382
 auto_stay_031,374,382,382,0,auto:side_path dx=60.2; frames=374-382
 auto_stay_032,386,406,406,0,auto:side_path dx=264.7; frames=382-406
 auto_stay_033,402,422,422,0,auto:side_path dx=231.7; frames=402-422
-auto_cross_035,450,470,470,1,auto:entered_road_band; frames=428-488
-auto_cross_036,462,482,482,1,auto:entered_road_band; frames=446-494
-auto_cross_037,462,482,482,1,auto:in_road_motion path=141.4; frames=450-482
-auto_cross_038,450,470,470,1,auto:in_road_motion path=100.6; frames=450-470
-auto_cross_040,452,470,470,1,auto:in_road_motion path=52.5; frames=452-470
+auto_cross_035,450,470,470,0,manual:flipped; auto:entered_road_band; frames=428-488
+auto_cross_036,462,482,482,0,manual:flipped; auto:entered_road_band; frames=446-494
+auto_cross_037,462,482,482,0,manual:flipped; auto:in_road_motion path=141.4; frames=450-482
+auto_cross_038,450,470,470,0,manual:flipped; auto:in_road_motion path=100.6; frames=450-470
+auto_cross_040,452,470,470,0,manual:flipped; auto:in_road_motion path=52.5; frames=452-470
 auto_stay_041,466,486,486,0,auto:side_path dx=-50.8; frames=452-486
 auto_stay_042,472,492,492,0,auto:side_path dx=4.5; frames=452-492
 auto_stay_043,470,490,490,0,auto:side_path dx=-4.1; frames=452-490
-auto_cross_044,582,586,586,1,auto:in_road_motion path=72.3; frames=582-586
+auto_cross_044,582,586,586,0,manual:flipped; auto:in_road_motion path=72.3; frames=582-586
 auto_stay_045,616,636,636,0,auto:side_path dx=-181.5; frames=608-636
 auto_stay_046,620,638,638,0,auto:side_path dx=-42.0; frames=620-638
-auto_cross_047,620,630,630,1,auto:in_road_motion path=47.0; frames=620-630
+auto_cross_047,620,630,630,0,manual:flipped; auto:in_road_motion path=47.0; frames=620-630
 auto_cross_048,620,632,632,1,auto:in_road_motion path=79.4; frames=620-632
 auto_stay_049,630,640,640,0,auto:side_path dx=-111.0; frames=630-640
-auto_stay_051,716,736,736,0,auto:side_path dx=-151.1; frames=700-736
-auto_stay_052,728,748,748,0,auto:side_path dx=-231.9; frames=704-748
-auto_stay_053,720,740,740,0,auto:side_path dx=-22.4; frames=706-740
+auto_stay_051,716,736,736,1,manual:flipped; auto:side_path dx=-151.1; frames=700-736
+auto_stay_052,728,748,748,1,manual:flipped; auto:side_path dx=-231.9; frames=704-748
+auto_stay_053,720,740,740,1,manual:flipped; auto:side_path dx=-22.4; frames=706-740
 auto_cross_054,728,748,748,1,auto:lateral_cross dx=-42.0; frames=706-748
-auto_cross_055,712,718,718,1,auto:entered_road_band; frames=712-748
-auto_stay_057,728,748,748,0,auto:side_path dx=-168.1; frames=728-748
-auto_stay_058,732,746,746,0,auto:side_path dx=-27.5; frames=732-746
+auto_cross_055,712,718,718,0,manual:flipped; auto:entered_road_band; frames=712-748
+auto_stay_057,728,748,748,1,manual:flipped; auto:side_path dx=-168.1; frames=728-748
+auto_stay_058,732,746,746,1,manual:flipped; auto:side_path dx=-27.5; frames=732-746
 auto_cross_059,732,742,742,1,auto:entered_road_band; frames=732-744
 auto_cross_060,734,748,748,1,auto:in_road_motion path=49.0; frames=734-748
 auto_cross_061,734,740,740,1,auto:in_road_motion path=41.0; frames=734-740
-auto_stay_062,734,738,738,0,auto:side_path dx=-1.8; frames=734-738
+auto_stay_062,734,738,738,1,manual:flipped; auto:side_path dx=-1.8; frames=734-738
 auto_cross_065,736,744,744,1,auto:in_road_motion path=49.4; frames=736-744
-auto_stay_066,738,744,744,0,auto:side_path dx=0.2; frames=738-744
+auto_stay_066,738,744,744,1,manual:flipped; auto:side_path dx=0.2; frames=738-744
 auto_cross_067,742,746,746,1,auto:lateral_cross dx=52.3; frames=742-746

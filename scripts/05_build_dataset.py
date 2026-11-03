@@ -23,19 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from utils.common import ensure_dirs, load_config, resolve
+from utils.annotations import load_rows
 from utils.intent_features import (
+    keypoints_before_event,
     sequence_feature_matrix,
     sequence_feature_matrix_3d,
     temporal_deltas,
     window_length_frames,
 )
-
-
-def take_last_t(arr, t):
-    if arr.shape[0] <= t:
-        pad = np.repeat(arr[:1], t - arr.shape[0], axis=0)
-        return np.concatenate([pad, arr], axis=0)
-    return arr[-t:]
 
 
 def source_id(m: dict) -> str:
@@ -53,7 +48,11 @@ def main() -> None:
     cfg = load_config()
     window_s = float(cfg["intent"]["default_window_s"])
     fps = float(cfg["intent"]["fps"])
+    horizon_s = float(cfg["intent"].get("train_horizon_s", 2.0))
     t_len = window_length_frames(window_s, fps)
+    label_csv = resolve(cfg["paths"]["intent_annotations"])
+    label_of = {r["clip_id"]: int(r["label"]) for r in load_rows(label_csv)}
+    event_of = {r["clip_id"]: int(r["event_frame"]) for r in load_rows(label_csv)}
 
     if args.pose == "3d":
         seq_dir = resolve(cfg["paths"].get("intent_sequences_3d", "intent/sequences_3d"))
@@ -77,15 +76,25 @@ def main() -> None:
         path = seq_dir / f"{m['clip_id']}.npy"
         if not path.exists():
             continue
-        kpts = take_last_t(np.load(path), t_len)
-        feat = temporal_deltas(feat_fn(kpts)).astype(np.float32)
+        if m.get("augmented"):
+            continue
+        clip_id = m["clip_id"]
+        event = int(event_of.get(clip_id, m.get("event_frame", 0)))
+        y = int(label_of.get(clip_id, m["label"]))
+        early = keypoints_before_event(
+            np.load(path), m.get("frame_ids"), event, horizon_s, window_s, fps
+        )
+        if early is None:
+            print(f"[skip] {clip_id}: fewer than 2 frames before {horizon_s:.1f}s")
+            continue
+        feat = temporal_deltas(feat_fn(early)).astype(np.float32)
         records.append(
             {
-                "id": m["clip_id"],
+                "id": clip_id,
                 "src": source_id(m),
-                "y": int(m["label"]),
+                "y": y,
                 "X": feat,
-                "aug": bool(m.get("augmented")),
+                "aug": False,
             }
         )
 
@@ -133,6 +142,7 @@ def main() -> None:
     info = {
         "pose": args.pose,
         "window_s": window_s,
+        "train_horizon_s": horizon_s,
         "T": t_len,
         "F": int(records[0]["X"].shape[-1]),
         "n_total": n_total,

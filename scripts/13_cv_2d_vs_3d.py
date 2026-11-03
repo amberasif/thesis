@@ -24,13 +24,14 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from utils.annotations import load_rows
 from utils.common import ensure_dirs, load_config, resolve
 from utils.cv_train import train_from_arrays
 from utils.intent_features import (
+    keypoints_before_event,
     sequence_feature_matrix,
     sequence_feature_matrix_3d,
     temporal_deltas,
-    window_length_frames,
 )
 from utils.intent_metrics import metrics
 from utils.intent_model import build_model
@@ -39,60 +40,64 @@ from utils.paired_tests import align_fold_metric, paired_bootstrap_ci, wilcoxon_
 import torch
 
 
-def take_last_t(arr, t):
-    if arr.shape[0] <= t:
-        pad = np.repeat(arr[:1], t - arr.shape[0], axis=0)
-        return np.concatenate([pad, arr], axis=0)
-    return arr[-t:]
-
-
 def source_id(m: dict) -> str:
     if m.get("augmented") and m.get("source_clip"):
         return str(m["source_clip"])
     return str(m["clip_id"])
 
 
-def load_records(seq_dir: Path, pose: str, t_len: int) -> list[dict]:
+def load_records(
+    seq_dir: Path,
+    pose: str,
+    *,
+    horizon_s: float,
+    window_s: float,
+    fps: float,
+    label_of: dict[str, int],
+    event_of: dict[str, int],
+) -> list[dict]:
+    """One example per original clip: the window that ends horizon_s before the event."""
     index = json.loads((seq_dir / "index.json").read_text(encoding="utf-8"))
     feat_fn = sequence_feature_matrix_3d if pose == "3d" else sequence_feature_matrix
     records = []
+    skipped = 0
     for m in index:
+        if m.get("augmented"):
+            continue
         path = seq_dir / f"{m['clip_id']}.npy"
         if not path.exists():
             continue
-        kpts = take_last_t(np.load(path), t_len)
-        feat = temporal_deltas(feat_fn(kpts)).astype(np.float32)
+        clip_id = m["clip_id"]
+        src = source_id(m)
+        event = int(event_of.get(src, m.get("event_frame", 0)))
+        early = keypoints_before_event(
+            np.load(path), m.get("frame_ids"), event, horizon_s, window_s, fps
+        )
+        if early is None:
+            skipped += 1
+            continue
+        feat = temporal_deltas(feat_fn(early)).astype(np.float32)
         records.append(
             {
-                "id": m["clip_id"],
-                "src": source_id(m),
-                "y": int(m["label"]),
+                "id": clip_id,
+                "src": src,
+                "y": int(label_of.get(src, m["label"])),
                 "X": feat,
-                "aug": bool(m.get("augmented")),
-                "event_frame": int(m.get("event_frame", 0)),
-                "frame_ids": m.get("frame_ids"),  # may be missing on augs
+                "aug": False,
+                "event_frame": event,
+                "frame_ids": m.get("frame_ids"),
             }
         )
+    print(f"[{pose}] early-window clips: {len(records)}  skipped (too short): {skipped}")
     return records
 
 
 def window_before_event(kpts, frame_ids, event_frame, horizon_s, window_s, fps, pose: str):
-    if not frame_ids:
+    early = keypoints_before_event(kpts, frame_ids, event_frame, horizon_s, window_s, fps)
+    if early is None:
         return None
-    cutoff = event_frame - horizon_s * fps
-    keep = [i for i, fid in enumerate(frame_ids) if fid is not None and fid <= cutoff]
-    if not keep:
-        return None
-    sub = kpts[keep]
-    t_len = window_length_frames(window_s, fps)
-    if sub.shape[0] < 2:
-        return None
-    if sub.shape[0] < t_len:
-        sub = np.concatenate([np.repeat(sub[:1], t_len - sub.shape[0], axis=0), sub], axis=0)
-    else:
-        sub = sub[-t_len:]
     feat_fn = sequence_feature_matrix_3d if pose == "3d" else sequence_feature_matrix
-    return temporal_deltas(feat_fn(sub)).astype(np.float32)
+    return temporal_deltas(feat_fn(early)).astype(np.float32)
 
 
 def eval_horizon_on_clips(
@@ -102,6 +107,8 @@ def eval_horizon_on_clips(
     cfg: dict,
     pose: str,
     horizons: list[float],
+    label_of: dict[str, int] | None = None,
+    event_of: dict[str, int] | None = None,
 ) -> dict[str, dict]:
     """Horizon metrics on original clips whose source id is in test_src."""
     meta = json.loads((seq_dir / "index.json").read_text(encoding="utf-8"))
@@ -122,10 +129,11 @@ def eval_horizon_on_clips(
             if not npy.exists() or not jpath.exists():
                 continue
             info = json.loads(jpath.read_text(encoding="utf-8"))
+            event = int((event_of or {}).get(sid, m.get("event_frame", 0)))
             feat = window_before_event(
                 np.load(npy),
-                info.get("frame_ids", []),
-                int(m["event_frame"]),
+                info.get("frame_ids") or m.get("frame_ids") or [],
+                event,
                 float(h),
                 window_s,
                 fps,
@@ -135,7 +143,7 @@ def eval_horizon_on_clips(
                 continue
             with torch.no_grad():
                 prob = float(torch.sigmoid(model(torch.from_numpy(feat[None, ...]).to(device))).item())
-            ys.append(int(m["label"]))
+            ys.append(int((label_of or {}).get(sid, m["label"])))
             ps.append(1 if prob >= 0.5 else 0)
         out[str(h)] = {**metrics(np.array(ys), np.array(ps)), "n": len(ys)} if ys else {"n": 0}
     return out
@@ -174,6 +182,94 @@ def loco_folds(groups: list[str]) -> list[list[str]]:
     return [[g] for g in groups]
 
 
+def _clip_span(r: dict) -> tuple[int, int]:
+    fids = [int(f) for f in (r.get("frame_ids") or []) if f is not None]
+    start = min(fids) if fids else int(r["event_frame"])
+    return start, int(r["event_frame"])
+
+
+def _frames_before(r: dict, fps: float, horizon_s: float) -> int:
+    cutoff = int(r["event_frame"]) - horizon_s * fps
+    return sum(1 for f in (r.get("frame_ids") or []) if f is not None and float(f) <= cutoff)
+
+
+def dedupe_overlapping(records: list[dict], fps: float, horizon_s: float) -> tuple[list[dict], list[str]]:
+    """
+    One clip per overlapping time span.
+    A span that contains a crossing keeps its longest crossing clip.
+    A span that is only stays keeps its longest stay clip.
+    """
+    recs = [r for r in records if not r.get("aug")]
+    parent = list(range(len(recs)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    spans = [_clip_span(r) for r in recs]
+    for i in range(len(recs)):
+        for j in range(i + 1, len(recs)):
+            if spans[i][0] <= spans[j][1] and spans[j][0] <= spans[i][1]:
+                union(i, j)
+
+    clusters: dict[int, list[dict]] = {}
+    for i, r in enumerate(recs):
+        clusters.setdefault(find(i), []).append(r)
+
+    def rank(r: dict) -> tuple:
+        named_cross = 1 if r["y"] == 1 and "_cross_" in r["id"] else 0
+        return (_frames_before(r, fps, horizon_s), len(r.get("frame_ids") or []), named_cross)
+
+    kept: list[dict] = []
+    dropped: list[str] = []
+    for members in clusters.values():
+        pool = [m for m in members if m["y"] == 1] or members
+        best = max(pool, key=rank)
+        kept.append(best)
+        dropped.extend(m["id"] for m in members if m["id"] != best["id"])
+    kept.sort(key=lambda r: r["id"])
+    return kept, sorted(dropped)
+
+
+def pool_counts(folds: list[dict], suffix: str = "") -> dict:
+    """Sum confusion counts across folds. Valid when each clip is tested once."""
+    tp = tn = fp = fn = 0
+    any_count = False
+    for fold in folds:
+        key_tp = f"tp{suffix}"
+        if fold.get(key_tp) is None:
+            continue
+        any_count = True
+        tp += int(fold[key_tp])
+        tn += int(fold.get(f"tn{suffix}") or 0)
+        fp += int(fold.get(f"fp{suffix}") or 0)
+        fn += int(fold.get(f"fn{suffix}") or 0)
+    n = tp + tn + fp + fn
+    if not any_count or n == 0:
+        return {"n": 0, "accuracy": float("nan"), "precision": float("nan"), "recall": float("nan"), "f1": float("nan")}
+    prec = tp / max(1, tp + fp)
+    rec = tp / max(1, tp + fn)
+    f1 = 2 * prec * rec / max(1e-8, prec + rec)
+    return {
+        "n": n,
+        "accuracy": (tp + tn) / n,
+        "precision": prec,
+        "recall": rec,
+        "f1": f1,
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+    }
+
+
 def mean_std(vals: list[float]) -> dict:
     a = np.array(vals, dtype=np.float64)
     if len(a) == 0:
@@ -200,6 +296,8 @@ def run_cv_for_pose(
     cfg: dict,
     epochs: int,
     horizons: list[float],
+    label_of: dict[str, int] | None = None,
+    event_of: dict[str, int] | None = None,
 ) -> dict:
     """
     folds_plan: list of (repeat_idx, folds) where each folds is list of test-group lists.
@@ -275,7 +373,9 @@ def run_cv_for_pose(
                     pred = (torch.sigmoid(fitted(torch.from_numpy(Xte).to(device))) >= 0.5).cpu().numpy().astype(int)
                 pos_rate = float(pred.mean()) if len(pred) else float("nan")
 
-                hz = eval_horizon_on_clips(fitted, test_src, seq_dir, cfg, pose, horizons)
+                hz = eval_horizon_on_clips(
+                    fitted, test_src, seq_dir, cfg, pose, horizons, label_of, event_of
+                )
                 h2 = hz.get("2.0", {})
                 h3 = hz.get("3.0", {})
                 f2 = h2.get("f1", float("nan"))
@@ -315,6 +415,18 @@ def run_cv_for_pose(
                         "prec_3s": h3.get("precision", float("nan")),
                         "rec_3s": h3.get("recall", float("nan")),
                         "n_2s": n2,
+                        "tp": tm.get("tp"),
+                        "tn": tm.get("tn"),
+                        "fp": tm.get("fp"),
+                        "fn": tm.get("fn"),
+                        "tp_2s": h2.get("tp"),
+                        "tn_2s": h2.get("tn"),
+                        "fp_2s": h2.get("fp"),
+                        "fn_2s": h2.get("fn"),
+                        "tp_3s": h3.get("tp"),
+                        "tn_3s": h3.get("tn"),
+                        "fp_3s": h3.get("fp"),
+                        "fn_3s": h3.get("fn"),
                         "test_clips": sorted(test_src),
                     }
                 )
@@ -357,6 +469,11 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=None, help="Repeat count (default 3)")
     parser.add_argument("--epochs", type=int, default=None, help="Epochs per fold (default 25)")
     parser.add_argument("--loco", action="store_true", help="Leave-one-clip-out (slow)")
+    parser.add_argument(
+        "--dedupe",
+        action="store_true",
+        help="Keep one clip per overlapping time span before CV",
+    )
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -368,7 +485,9 @@ def main() -> None:
     names = [m.strip() for m in args.models.split(",") if m.strip()]
     horizons = [2.0, 3.0]
 
-    t_len = window_length_frames(cfg["intent"]["default_window_s"], cfg["intent"]["fps"])
+    window_s = float(cfg["intent"]["default_window_s"])
+    fps = float(cfg["intent"]["fps"])
+    train_horizon = float(cfg["intent"].get("train_horizon_s", 2.0))
     seq_2d = resolve(cfg["paths"]["intent_sequences"])
     seq_3d = resolve(cfg["paths"].get("intent_sequences_3d", "intent/sequences_3d"))
     if not (seq_2d / "index.json").exists():
@@ -376,8 +495,26 @@ def main() -> None:
     if not (seq_3d / "index.json").exists():
         raise SystemExit("Missing 3D sequences. Run scripts/03b_lift_3d.py first.")
 
-    rec_2d = load_records(seq_2d, "2d", t_len)
-    rec_3d = load_records(seq_3d, "3d", t_len)
+    ann = load_rows(resolve(cfg["paths"]["intent_annotations"]))
+    label_of = {r["clip_id"]: int(r["label"]) for r in ann}
+    event_of = {r["clip_id"]: int(r["event_frame"]) for r in ann}
+    rec_2d = load_records(
+        seq_2d, "2d", horizon_s=train_horizon, window_s=window_s, fps=fps,
+        label_of=label_of, event_of=event_of,
+    )
+    rec_3d = load_records(
+        seq_3d, "3d", horizon_s=train_horizon, window_s=window_s, fps=fps,
+        label_of=label_of, event_of=event_of,
+    )
+    dropped: list[str] = []
+    if args.dedupe:
+        rec_2d, dropped = dedupe_overlapping(rec_2d, fps, train_horizon)
+        keep_ids = {r["id"] for r in rec_2d}
+        rec_3d = [r for r in rec_3d if r["id"] in keep_ids]
+        print("Independent clips (one per overlapping span):")
+        for r in rec_2d:
+            print(f"  {r['id']}  label={r['y']}  frames_before_2s={_frames_before(r, fps, train_horizon)}")
+        print(f"Dropped {len(dropped)} overlapping copies")
     labels = group_label_map(rec_2d)
     groups = sorted(labels.keys())
     print(f"Clips: {len(groups)}  (stay={sum(1 for g in groups if labels[g]==0)}, "
@@ -392,7 +529,8 @@ def main() -> None:
             rng = random.Random(args.seed + rep * 17)
             folds_plan.append((rep, stratified_group_folds(groups, labels, k, rng)))
 
-    out_dir = resolve(cfg["paths"]["intent_outputs"]) / "cv_2d_3d"
+    out_name = "cv_2d_3d_independent" if args.dedupe else "cv_2d_3d"
+    out_dir = resolve(cfg["paths"]["intent_outputs"]) / out_name
     ensure_dirs(out_dir)
 
     report = {
@@ -401,14 +539,19 @@ def main() -> None:
         "repeats": 1 if args.loco else repeats,
         "epochs": epochs,
         "n_clips": len(groups),
+        "deduped": bool(args.dedupe),
+        "kept_clips": [r["id"] for r in rec_2d] if args.dedupe else sorted(groups),
+        "dropped_clips": dropped,
         "models": names,
         "2d": run_cv_for_pose(
             pose="2d", records=rec_2d, seq_dir=seq_2d, model_names=names,
             folds_plan=folds_plan, cfg=cfg, epochs=epochs, horizons=horizons,
+            label_of=label_of, event_of=event_of,
         ),
         "3d": run_cv_for_pose(
             pose="3d", records=rec_3d, seq_dir=seq_3d, model_names=names,
             folds_plan=folds_plan, cfg=cfg, epochs=epochs, horizons=horizons,
+            label_of=label_of, event_of=event_of,
         ),
         "paired_tests": {},
     }
@@ -428,6 +571,18 @@ def main() -> None:
             },
         }
 
+    if args.loco:
+        report["pooled"] = {}
+        for pose in ("2d", "3d"):
+            report["pooled"][pose] = {}
+            for name in names:
+                folds = report[pose][name]["folds"]
+                report["pooled"][pose][name] = {
+                    "clip": pool_counts(folds),
+                    "h2": pool_counts(folds, "_2s"),
+                    "h3": pool_counts(folds, "_3s"),
+                }
+
     (out_dir / "cv_results.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     lines = [
@@ -437,11 +592,34 @@ def main() -> None:
         + (f", k={k}, repeats={repeats}" if not args.loco else f", N={len(groups)} clips"),
         f"Epochs/fold: {epochs}. Groups = source clips; augs only in train.",
         "",
+    ]
+    if args.dedupe:
+        lines.append("Kept one clip per overlapping time span: " + ", ".join(report["kept_clips"]))
+        lines.append("")
+    if args.loco and "pooled" in report:
+        lines.extend([
+            "## Pooled over every left-out clip",
+            "",
+            "Each clip is tested once. This is the number to cite when folds contain a single clip.",
+            "",
+            "| Model | Pose | Acc | F1 | F1@2s | F1@3s | N |",
+            "|-------|------|-----|----|-------|-------|---|",
+        ])
+        for name in names:
+            for pose in ("2d", "3d"):
+                p = report["pooled"][pose][name]
+                lines.append(
+                    f"| {name} | {pose.upper()} | "
+                    f"{p['clip']['accuracy']:.3f} | {p['clip']['f1']:.3f} | "
+                    f"{p['h2']['f1']:.3f} | {p['h3']['f1']:.3f} | {p['clip']['n']} |"
+                )
+        lines.append("")
+    lines.extend([
         "## Main metrics",
         "",
         "| Model | Pose | Acc | F1 | F1@2s | F1@3s |",
         "|-------|------|-----|----|-------|-------|",
-    ]
+    ])
     for name in names:
         for pose in ("2d", "3d"):
             s = report[pose][name]

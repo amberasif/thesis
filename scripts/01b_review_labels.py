@@ -180,19 +180,27 @@ def prompt_edit(row: dict) -> tuple[dict, str]:
         print(f"  -> label now {row['label']}")
         return row, "save"
     if choice in ("s", "start"):
-        val = read_key(f"  start_frame [{row['start_frame']}]: ")
-        if val:
-            row = dict(row)
-            row["start_frame"] = val
-            row["notes"] = f"manual:start; {row.get('notes', '')}"
+        val = read_key(f"  start_frame [{row['start_frame']}] (integer, Enter keeps it): ")
+        if not val:
+            return row, "retry"
+        if not val.isdigit():
+            print(f"  start_frame must be an integer, not '{val}'")
+            return row, "retry"
+        row = dict(row)
+        row["start_frame"] = val
+        row["notes"] = f"manual:start; {row.get('notes', '')}"
         return row, "save"
     if choice in ("e", "event"):
-        val = read_key(f"  event_frame [{row['event_frame']}]: ")
-        if val:
-            row = dict(row)
-            row["event_frame"] = val
-            row["end_frame"] = val
-            row["notes"] = f"manual:event; {row.get('notes', '')}"
+        val = read_key(f"  event_frame [{row['event_frame']}] (integer, Enter keeps it): ")
+        if not val:
+            return row, "retry"
+        if not val.isdigit():
+            print(f"  event_frame must be an integer, not '{val}'")
+            return row, "retry"
+        row = dict(row)
+        row["event_frame"] = val
+        row["end_frame"] = val
+        row["notes"] = f"manual:event; {row.get('notes', '')}"
         return row, "save"
     if choice in ("t", "notes", "text"):
         val = read_key(f"  notes [{row.get('notes', '')}]: ")
@@ -264,7 +272,11 @@ def main() -> None:
     while i < len(rows):
         row = rows[i]
         print_row(i, len(rows), row)
-        sheet = build_contact_sheet(row, cfg, review_dir)
+        try:
+            sheet = build_contact_sheet(row, cfg, review_dir)
+        except (TypeError, ValueError) as exc:
+            print(f"  sheet skipped: {exc}")
+            sheet = None
         if sheet:
             print(f"  sheet: {sheet}")
 
