@@ -1,0 +1,85 @@
+# Pedestrian Crossing Intent Recognition — campus dataset
+
+paths:
+  raw_frames: detections
+  intent_root: intent
+  intent_annotations: intent/annotations/labels.csv
+  intent_detections: intent/detections   # Phase 2: person bbox PNGs + JSON
+  intent_sequences: intent/sequences     # Phase 3-4: skeleton + aug (2D)
+  intent_sequences_3d: intent/sequences_3d  # Phase 3b: Martinez lift
+  intent_dataset: intent/dataset
+  intent_dataset_3d: intent/dataset_3d
+  intent_models: intent/models
+  intent_outputs: intent/outputs
+
+# Person detection (pretrained YOLO — Phase 2, BEFORE pose)
+detector:
+  model: yolov8n.pt
+  conf: 0.20          # person boxes: prefer precision; lower if misses people
+  iou: 0.45
+  imgsz: 640
+  device: cpu  # set to 0 for GPU
+
+# Skeleton extraction (YOLO-pose on person CROPS only — Phase 3)
+pose:
+  model: yolov8n-pose.pt
+  conf: 0.10          # lower: better recall on hard poses
+  imgsz: 640
+  enhance_dark: true  # CLAHE + gamma for underexposed campus frames
+
+# Phase 4: grow skeleton sequences (keypoints, not images)
+augmentation:
+  copies_per_clip: 4
+  seed: 42
+
+split:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+  seed: 42
+
+# Proposal Phase 1: auto-label crossing vs non-crossing clips
+auto_annotate:
+  min_track_len: 3
+  max_dist: 120.0
+  max_misses: 6
+  road_x0: 0.28
+  road_x1: 0.72
+  min_lateral_px: 35
+  min_toward_center_px: 20
+
+# Proposal Phases 2-6: intent prediction 2-3 s early
+intent:
+  fps: 5.0
+  default_window_s: 2.0
+  eval_horizons_s: [3.0, 2.0, 1.0, 0.5]
+  min_kp_conf: 0.08   # keep weak but usable keypoints on dark / clothed people
+  epochs: 40
+  batch: 16
+  hidden: 64
+  lr: 0.001
+
+# 2D → 3D lift (Martinez-style; synthetic training, monocular depth noisy)
+lift3d:
+  synth_samples: 20000
+  synth_epochs: 40
+  seed: 0
+
+# Repeated group k-fold for 2D vs 3D (scripts/13_cv_2d_vs_3d.py)
+cv:
+  k: 5
+  repeats: 3
+  epochs: 25
+  seed: 42
+
+# Multi-model comparison (scripts/07*_train_*.py + 11_compare_models.py)
+models:
+  compare:
+    - lstm
+    - dense
+    - gru
+    - cnn1d
+    - transformer
+    - bilstm
+    - pretrained_resnet
+  pretrained_freeze: true   # freeze most of ImageNet ResNet18; fine-tune layer4 + head
