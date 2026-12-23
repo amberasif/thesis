@@ -56,7 +56,8 @@ ImageNet ResNet18 is not fed RGB video. Each `(T, F)` skeletal feature window is
 ## Figures for thesis
 1. System diagram (detect → pose-on-box → **lift 3D** → early window → models)
 2. Pipeline strip: raw / bbox / skeleton — `docs/figures/pipeline_sample.png`
+2b. Clip timeline (Figure 3.3) — `docs/figures/clip_timeline_2s.png`
 3. Feature comparison plot (`docs/figures/feature_means.png`) — from the earlier feature run
-4. **Primary table** — `intent/outputs/cv_2d_3d_independent/cv_results.md` (no new figure yet)
+4. **Figure 5.1** pooled F1 at 2 s — `docs/figures/independent_f1_2s_2d_vs_3d.png`
 5. Archive plots, labeled as the auto-label run: `lstm_train_curves.png`, `horizon_acc_f1.png`, `model_compare_f1_2s_3s.png`, `cv_f1_2s_2d_vs_3d.png`, `ablation_2d_3d_f1.png`
 6. Limitations: two crossings after dedupe, short 3 s history, monocular depth, FPS not re-measured on MPS

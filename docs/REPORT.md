@@ -35,6 +35,10 @@ Skeleton is **never** applied to the full frame: a person box must exist first.
 
 Training and the 2 s test use the same cutoff. `intent.train_horizon_s` is **2.0**, so each example is the 2 s pose window that **ends 2 s before the event** (`keypoints_before_event` in `utils/intent_features.py`). Clips with fewer than two real frames before that cutoff are skipped. The window is not the last frames of the clip. Augmentation was not used in the current runs.
 
+![Clip timeline](figures/clip_timeline_2s.png)
+
+*Figure 3.3. Timeline of a clip, showing the event, the 2 s cutoff, and the 2 s input window that ends at the cutoff. White dots are the 10 pose samples at 5 fps. Regenerate with `python scripts/19_plot_clip_timeline.py`.*
+
 ### Sample: image processing stages
 
 **(a) raw frame → (b) person bounding box → (c) skeleton inside that box**
@@ -98,6 +102,10 @@ Always predicting stay scores **0.80 accuracy** and **0 F1** (8 stay / 2 cross).
 | Transformer | 3D | 0.70 | 0.00 | 0.67 | neither crossing found |
 | Pretrained ResNet | 3D | 0.60 | 0.00 | 0.50 | neither crossing found |
 | All seven | 2D | 0.60–0.80 | **0.00** | 0.00–0.67 | no 2D model found a crossing |
+
+![Pooled F1 at 2 s](figures/independent_f1_2s_2d_vs_3d.png)
+
+*Figure 5.1. Pooled F1 at 2 s for the seven models, 2D versus 3D, on the 10 independent scenes. Source: `intent/outputs/cv_2d_3d_independent/cv_results.json`. Regenerate with `python scripts/20_plot_independent_f1_2s.py`.*
 
 ### 4.2 How to read this
 
